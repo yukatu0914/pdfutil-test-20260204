@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>PDF 分割 / 合併 / 頁面預覽</title>
+
+  <!-- Material Design Lite -->
+  <link rel="stylesheet"
+        href="https://code.getmdl.io/1.3.0/material.indigo-blue.min.css" />
+  <script defer src="https://code.getmdl.io/1.3.0/material.min.js"></script>
+
+  <!-- pdf-lib -->
+  <script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"></script>
+
+  <!-- pdf.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Roboto", "Noto Sans TC", sans-serif;
+      background: linear-gradient(135deg, #fff7ed, #fde68a);
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 64px auto;
+      padding: 40px;
+      background: #ffffff;
+      border-radius: 20px;
+      box-shadow:
+        0 20px 40px rgba(0, 0, 0, 0.08),
+        0 8px 16px rgba(0, 0, 0, 0.04);
+    }
+
+    h2 {
+      font-size: 28px;
+      font-weight: 700;
+      color: #92400e;
+      margin-bottom: 32px;
+    }
+
+    h4 {
+      color: #78350f;
+      margin-bottom: 16px;
+    }
+
+    .section {
+      margin-bottom: 32px;
+      padding: 24px;
+      background: #fffbeb;
+      border-radius: 16px;
+      border: 1px solid #fde68a;
+    }
+
+    label {
+      font-weight: 600;
+      color: #92400e;
+    }
+
+    input[type="text"],
+    input[type="file"] {
+      width: 100%;
+      padding: 12px 14px;
+      margin-top: 8px;
+      border-radius: 12px;
+      border: 1px solid #fcd34d;
+      font-size: 15px;
+      background: #ffffff;
+    }
+
+    input:focus {
+      outline: none;
+      border-color: #f59e0b;
+      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+    }
+
+    button.mdl-button {
+      border-radius: 999px;
+      padding: 0 28px;
+      height: 44px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+
+    .mdl-button--colored {
+      background: linear-gradient(135deg, #f59e0b, #f97316);
+      color: #ffffff;
+    }
+
+    .mdl-button--colored:hover {
+      opacity: 0.9;
+    }
+
+    .preview-item {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 16px;
+      margin-bottom: 12px;
+      background: #ffffff;
+      border-radius: 14px;
+      border: 1px solid #fde68a;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .preview-item:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+    }
+
+    canvas {
+      width: 120px;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid #fcd34d;
+      background: #ffffff;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+  <h2>PDF 分割 / 合併 / 頁面預覽</h2>
+
+  <div class="section">
+    <label>選擇 PDF 檔案</label>
+    <input type="file" id="pdfUpload" accept="application/pdf" />
+  </div>
+
+  <div class="section">
+    <label>分割頁碼（例：1–3, 5, 8–10）</label>
+    <input type="text" id="pageRanges" placeholder="1-3,5" />
+    <br /><br />
+    <button class="mdl-button mdl-button--raised mdl-button--colored"
+            onclick="splitPDF()">分割 PDF</button>
+  </div>
+
+  <div class="section">
+    <h4>分割後預覽</h4>
+    <div id="previewList"></div>
+  </div>
+
+  <button class="mdl-button mdl-button--raised"
+          onclick="mergeSelected()">合併選取 PDF</button>
+</div>
+
+<script>
+  const splitPdfs = [];
+
+  function parseRanges(text) {
+    return text.split(",").map(part => {
+      if (part.includes("-")) {
+        const [s, e] = part.split("-").map(Number);
+        return { start: s, end: e };
+      }
+      const p = Number(part);
+      return { start: p, end: p };
+    });
+  }
+
+  async function renderThumbnail(pdfBytes, canvas) {
+    const loadingTask = pdfjsLib.getDocument({ data: pdfBytes });
+    const pdf = await loadingTask.promise;
+    const page = await pdf.getPage(1);
+    const viewport = page.getViewport({ scale: 0.3 });
+
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+
+    const ctx = canvas.getContext("2d");
+    await page.render({ canvasContext: ctx, viewport }).promise;
+  }
+
+  async function splitPDF() {
+    const file = document.getElementById("pdfUpload").files[0];
+    const rangesText = document.getElementById("pageRanges").value;
+    if (!file || !rangesText) return;
+
+    splitPdfs.length = 0;
+
+    const buffer = await file.arrayBuffer();
+    const pdfDoc = await PDFLib.PDFDocument.load(buffer);
+    const ranges = parseRanges(rangesText);
+
+    for (const r of ranges) {
+      const newPdf = await PDFLib.PDFDocument.create();
+      const pages = await newPdf.copyPages(
+        pdfDoc,
+        Array.from({ length: r.end - r.start + 1 },
+          (_, i) => r.start - 1 + i)
+      );
+      pages.forEach(p => newPdf.addPage(p));
+      splitPdfs.push(await newPdf.save());
+    }
+
+    renderPreviewList();
+  }
+
+  async function renderPreviewList() {
+    const list = document.getElementById("previewList");
+    list.innerHTML = "";
+
+    for (let i = 0; i < splitPdfs.length; i++) {
+      const div = document.createElement("div");
+      div.className = "preview-item";
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.dataset.index = i;
+
+      const canvas = document.createElement("canvas");
+      await renderThumbnail(splitPdfs[i], canvas);
+
+      const label = document.createElement("span");
+      label.textContent = `分割檔案 ${i + 1}`;
+
+      const btn = document.createElement("button");
+      btn.className = "mdl-button";
+      btn.textContent = "下載";
+      btn.onclick = () => download(splitPdfs[i], `split-${i + 1}.pdf`);
+
+      div.append(checkbox, canvas, label, btn);
+      list.appendChild(div);
+    }
+  }
+
+  async function mergeSelected() {
+    const checked = document.querySelectorAll(
+      "#previewList input[type=checkbox]:checked"
+    );
+    if (!checked.length) return;
+
+    const merged = await PDFLib.PDFDocument.create();
+
+    for (const cb of checked) {
+      const pdf = await PDFLib.PDFDocument.load(splitPdfs[cb.dataset.index]);
+      const pages = await merged.copyPages(pdf, pdf.getPageIndices());
+      pages.forEach(p => merged.addPage(p));
+    }
+
+    download(await merged.save(), "merged.pdf");
+  }
+
+  function download(bytes, name) {
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+</script>
+
+</body>
+</html>
